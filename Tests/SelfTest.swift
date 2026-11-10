@@ -141,6 +141,12 @@ func runSelfTests() -> Int32 {
     check("call input prevents mute", !MediaPlan.shouldMute(processes: [game, call], ownPID: 1, paused: nil, alreadyMuted: false))
     check("already muted left alone", !MediaPlan.shouldMute(processes: [game], ownPID: 1, paused: nil, alreadyMuted: true))
     check("paused player output excluded", !MediaPlan.shouldMute(processes: [music, own], ownPID: 1, paused: playing, alreadyMuted: false))
+    let ear = AudioProcess(pid: 400, bundleID: nil, runningOutput: true, runningInput: true, name: "wake-word-helper")
+    check("always-on listener counts as a call until named", !MediaPlan.shouldMute(processes: [game, ear], ownPID: 1, paused: nil, alreadyMuted: false))
+    check("named listener does not block mute", MediaPlan.shouldMute(processes: [game, ear], ownPID: 1, paused: nil, alreadyMuted: false, listeners: ["wake-word-helper"]))
+    check("listener named by bundle id", MediaPlan.shouldMute(processes: [game, AudioProcess(pid: 401, bundleID: "com.example.ears", runningOutput: false, runningInput: true)], ownPID: 1, paused: nil, alreadyMuted: false, listeners: ["com.example.ears"]))
+    check("a call still prevents mute beside a named listener", !MediaPlan.shouldMute(processes: [game, ear, call], ownPID: 1, paused: nil, alreadyMuted: false, listeners: ["wake-word-helper"]))
+    check("named listener's own open audio is not muted", !MediaPlan.shouldMute(processes: [ear, own], ownPID: 1, paused: nil, alreadyMuted: false, listeners: ["wake-word-helper"]))
     check("mute toggle respected", !MediaPlan.shouldMute(processes: [game], ownPID: 1, paused: nil, alreadyMuted: false, enabled: false))
     // Helper tools: a big answer (album artwork) must not stall on a full pipe, and a hung tool must be given up on.
     let toolDir = FileManager.default.temporaryDirectory.appendingPathComponent("holler-selftest-\(getpid())")

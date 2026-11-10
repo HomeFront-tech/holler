@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Ask from a run-loop block, not from inside this main-queue handler (see Media.finish(viaRunLoop:)).
         termSource?.setEventHandler { RunLoop.main.perform { NSApp.terminate(nil) } }
         termSource?.resume()
-        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "fnExcludedApps": [String]()])
+        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "fnExcludedApps": [String](), "micListeners": [String]()])
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updater.isIdle = { [weak self] in
             guard let self else { return false }

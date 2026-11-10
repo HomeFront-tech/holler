@@ -11,6 +11,8 @@ struct AudioProcess {
     var bundleID: String?
     var runningOutput: Bool
     var runningInput: Bool
+    /// The executable's file name, for helpers that have no bundle id.
+    var name: String? = nil
 }
 
 struct MediaPlan {
@@ -20,10 +22,16 @@ struct MediaPlan {
 
     static func shouldMute(processes: [AudioProcess], ownPID: Int32,
                            paused: MediaSnapshot?, alreadyMuted: Bool,
-                           enabled: Bool = true) -> Bool {
+                           enabled: Bool = true, listeners: Set<String> = []) -> Bool {
         guard enabled && !alreadyMuted else { return false }
-        let other = processes.filter { $0.pid != ownPID }
-        // Input is intentionally checked across all processes: never mute a call.
+        // An always-on listener (a wake-word helper, another assistant's ears) keeps its audio open all day, so it
+        // would look like both a call and something playing. The user names those in `micListeners`, by bundle id
+        // or executable name, and they are left out of both checks.
+        func listens(_ process: AudioProcess) -> Bool {
+            [process.bundleID, process.name].contains { $0.map { !$0.isEmpty && listeners.contains($0) } ?? false }
+        }
+        let other = processes.filter { $0.pid != ownPID && !listens($0) }
+        // Input is intentionally checked across all remaining processes: never mute a call.
         guard !other.contains(where: { $0.runningInput }) else { return false }
         return other.contains { process in
             guard process.runningOutput else { return false }

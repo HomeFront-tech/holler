@@ -28,7 +28,9 @@ private func audioProcesses() -> [AudioProcess]? {
               let input = audioValue(id, kAudioProcessPropertyIsRunningInput, initial: UInt32(0)),
               let output = audioValue(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0)) else { return nil }
         let bundle: CFString? = audioValue(id, kAudioProcessPropertyBundleID, initial: Optional<CFString>.none) ?? nil
-        processes.append(AudioProcess(pid: pid, bundleID: bundle as String?, runningOutput: output != 0, runningInput: input != 0))
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let name = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? (String(cString: buffer) as NSString).lastPathComponent : nil
+        processes.append(AudioProcess(pid: pid, bundleID: bundle as String?, runningOutput: output != 0, runningInput: input != 0, name: name))
     }
     return processes
 }
@@ -103,7 +105,8 @@ final class Media {
                 let muted = audioValue(device, kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, initial: UInt32(0))
                 let volume = audioValue(device, kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput, initial: Float32(0))
                 guard MediaPlan.shouldMute(processes: processes, ownPID: getpid(), paused: self.paused,
-                    alreadyMuted: muted == 1 || volume == 0, enabled: mute) else { return }
+                    alreadyMuted: muted == 1 || volume == 0, enabled: mute,
+                    listeners: Set(UserDefaults.standard.stringArray(forKey: "micListeners") ?? [])) else { return }
                 if muted != nil, setAudio(device, kAudioDevicePropertyMute, value: UInt32(1)) {
                     self.mutedDevice = device; self.oldVolume = nil
                 } else if let volume, setAudio(device, kAudioDevicePropertyVolumeScalar, value: Float32(0)) {

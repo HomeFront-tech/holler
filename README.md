@@ -70,6 +70,14 @@ defaults write com.github.homefront-tech.holler fnExcludedApps -array com.exampl
 
 (Find an app's id with `osascript -e 'id of app "App Name"'`.)
 
+**Always-on listeners.** Holler never mutes while another app is using the microphone, because that is usually a
+call. A wake-word helper or another assistant that listens all day looks the same, so with one running Holler would
+never mute anything. Name it (bundle id, or the program's file name) and Holler stops counting it:
+
+```sh
+defaults write com.github.homefront-tech.holler micListeners -array wake-word-helper
+```
+
 ## Updates
 
 Holler checks this repo's releases every 6 hours. When there's a new version it downloads it, checks that it's
