@@ -3,6 +3,10 @@ import Foundation
 
 let args = CommandLine.arguments
 if args.contains("--selftest") { exit(runSelfTests()) }
+if let index = args.firstIndex(of: "--ghost-pictures") {
+    guard args.indices.contains(index + 1) else { fputs("Usage: Holler --ghost-pictures DIR\n", stderr); exit(2) }
+    exit(drawGhostPictures(into: args[index + 1]))
+}
 if let index = args.firstIndex(of: "--transcribe") {
     guard args.indices.contains(index + 1) else { fputs("Usage: Holler --transcribe FILE\n", stderr); exit(2) }
     // CLI modes never initialize AppDelegate, preferences, logs, permissions UI or microphone.

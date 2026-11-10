@@ -1,5 +1,64 @@
 import AppKit
 
+/// Where the grey words go and how much of them fits. Worked out from plain rectangles (Cocoa screen coordinates,
+/// origin bottom left) so it can be tested without a screen.
+struct GhostLayout: Equatable {
+    var frame: CGRect      // the overlay panel
+    var label: CGRect      // the text inside the panel
+    var fontSize: CGFloat
+    var bubble: Bool
+    var shown: String      // what is drawn: the whole text, or its tail after "… " when it wouldn't fit
+
+    static let caretLines = 5, bubbleLines = 4
+    private static let dot = "●"
+
+    static func make(text: String, listening: Bool = true, caret: CGRect?, field: CGRect?, visible: CGRect,
+                     forceBubble: Bool = false) -> GhostLayout {
+        let bubble = forceBubble || caret == nil
+        let line = caret?.height ?? 20
+        let fontSize: CGFloat = bubble ? 14 : min(26, max(11, line * 0.78))
+        let font = NSFont.systemFont(ofSize: fontSize)
+        let x = bubble ? (field?.minX ?? visible.midX - 200) : (caret?.minX ?? visible.midX)
+        let maxWidth: CGFloat = bubble ? 420 : max(120, min(600, (field?.maxX ?? visible.maxX) - x))
+        let padX: CGFloat = bubble ? 10 : 0, padY: CGFloat = bubble ? 8 : 2
+        // The text field wraps a few points sooner than a bare string measures (its own side padding), so measure
+        // narrower than the label will be; otherwise the last line, with the listening dot, is cut off.
+        let slack: CGFloat = bubble ? 2 * padX + 6 : 20
+        func measure(_ string: String) -> CGRect {
+            (string as NSString).boundingRect(with: NSSize(width: maxWidth - slack, height: 100_000),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+        }
+        func decorated(_ words: String) -> String { !listening ? words : words.isEmpty ? dot : words + "  " + dot }
+        // Caret mode starts on the caret's own line and grows downward; it must never climb back over that line,
+        // so it gets only the lines that fit between the caret and the bottom of the screen.
+        let top = bubble ? (field?.minY ?? visible.minY + 110) - 6 : (caret?.midY ?? visible.midY) + line / 2
+        let lineHeight = ceil(measure("Ag").height)
+        let lines = bubble ? bubbleLines : max(1, min(caretLines, Int((top - visible.minY - 2 * padY) / lineHeight)))
+        let limit = CGFloat(lines) * lineHeight + 1
+        var shown = decorated(text)
+        var rect = measure(shown)
+        if rect.height > limit {
+            // Keep the newest words: drop from the front, by whole words, until what's left fits.
+            let words = text.split(separator: " ", omittingEmptySubsequences: true)
+            var low = 1, high = max(1, words.count - 1) // words dropped; at least one word always stays
+            while low < high {
+                let mid = (low + high) / 2
+                if measure(decorated("… " + words[mid...].joined(separator: " "))).height > limit { low = mid + 1 } else { high = mid }
+            }
+            shown = decorated("… " + words[min(low, words.count - 1)...].joined(separator: " "))
+            rect = measure(shown)
+        }
+        let width = min(maxWidth, max(40, ceil(rect.width) + slack))
+        let height = max(bubble ? 20 : line, min(ceil(rect.height), limit)) + 2 * padY
+        var y = top - height
+        // Under the field when there's room, otherwise above it rather than on top of it.
+        if bubble, y < visible.minY, let field { y = min(field.maxY + 6, visible.maxY - height) }
+        let frame = CGRect(x: min(max(x, visible.minX), visible.maxX - width), y: max(visible.minY, y), width: width, height: height)
+        return GhostLayout(frame: frame, label: CGRect(x: padX, y: padY, width: width - 2 * padX, height: height - 2 * padY),
+                           fontSize: fontSize, bubble: bubble, shown: shown)
+    }
+}
+
 private final class GhostPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -42,22 +101,25 @@ final class Ghost {
             ?? target.frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 800, height: 600)
-        let line = target.caret?.height ?? 20
-        let font = NSFont.systemFont(ofSize: bubble ? 14 : min(26, max(11, line * 0.78)))
-        let x = bubble ? (target.frame?.minX ?? visible.midX - 200) : (target.caret?.minX ?? visible.midX)
-        let maxWidth = bubble ? 420.0 : max(120, min(600, (target.frame?.maxX ?? visible.maxX) - x))
-        label.font = font
-        label.textColor = bubble ? NSColor.white.withAlphaComponent(0.72) : NSColor.labelColor.withAlphaComponent(0.45)
-        label.stringValue = !listening ? text : text.isEmpty ? "●" : text + "  ●"
-        let rect = (label.stringValue as NSString).boundingRect(with: NSSize(width: maxWidth - 20, height: 1000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
-        let width = min(maxWidth, max(40, ceil(rect.width) + 20)), height = max(line, ceil(rect.height)) + (bubble ? 16 : 4)
-        let top = bubble ? (target.frame?.minY ?? visible.minY + 110) - 6 : (target.caret?.midY ?? visible.midY) + line / 2
-        let frame = CGRect(x: min(max(x, visible.minX), visible.maxX - width), y: max(visible.minY, top - height), width: width, height: height)
-        panel.setFrame(frame, display: true)
-        panel.contentView?.layer?.backgroundColor = bubble ? NSColor.black.withAlphaComponent(0.85).cgColor : NSColor.clear.cgColor
-        panel.contentView?.layer?.cornerRadius = bubble ? 10 : 0
-        label.frame = CGRect(x: bubble ? 10 : 0, y: bubble ? 8 : 2, width: width - (bubble ? 20 : 0), height: height - (bubble ? 16 : 4))
+        apply(GhostLayout.make(text: text, listening: listening, caret: target.caret, field: target.frame, visible: visible, forceBubble: bubble))
+    }
+    func apply(_ layout: GhostLayout, appearance: NSAppearance? = nil) {
+        if let appearance { panel.appearance = appearance }
+        label.font = NSFont.systemFont(ofSize: layout.fontSize)
+        label.textColor = layout.bubble ? NSColor.white.withAlphaComponent(0.72) : NSColor.labelColor.withAlphaComponent(0.45)
+        label.stringValue = layout.shown
+        panel.setFrame(layout.frame, display: true)
+        panel.contentView?.layer?.backgroundColor = layout.bubble ? NSColor.black.withAlphaComponent(0.85).cgColor : NSColor.clear.cgColor
+        panel.contentView?.layer?.cornerRadius = layout.bubble ? 10 : 0
+        label.frame = layout.label
+    }
+    /// The overlay as it is drawn right now, without putting anything on screen (for picture tests).
+    func picture() -> NSBitmapImageRep? {
+        guard let view = panel.contentView, view.bounds.width > 0, view.bounds.height > 0 else { return nil }
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
     }
     func hide(fade: Bool = false) {
         revision += 1; let rev = revision
