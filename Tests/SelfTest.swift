@@ -142,6 +142,25 @@ func runSelfTests() -> Int32 {
     check("already muted left alone", !MediaPlan.shouldMute(processes: [game], ownPID: 1, paused: nil, alreadyMuted: true))
     check("paused player output excluded", !MediaPlan.shouldMute(processes: [music, own], ownPID: 1, paused: playing, alreadyMuted: false))
     check("mute toggle respected", !MediaPlan.shouldMute(processes: [game], ownPID: 1, paused: nil, alreadyMuted: false, enabled: false))
+    // Helper tools: a big answer (album artwork) must not stall on a full pipe, and a hung tool must be given up on.
+    let toolDir = FileManager.default.temporaryDirectory.appendingPathComponent("holler-selftest-\(getpid())")
+    try? FileManager.default.createDirectory(at: toolDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: toolDir) }
+    func script(_ name: String, _ body: String) -> String {
+        let url = toolDir.appendingPathComponent(name)
+        try? ("#!/bin/sh\n" + body + "\n").write(to: url, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url.path
+    }
+    let big = runTool(script("big", "head -c 400000 /dev/zero | tr '\\0' 'a'"), [], timeout: 2)
+    if case .success(let data) = big { check("tool output larger than a pipe is read in full", data.count == 400_000) }
+    else { check("tool output larger than a pipe is read in full", false) }
+    let began = Date()
+    check("hung tool times out", runTool(script("hang", "sleep 5"), [], timeout: 0.3) == .timedOut)
+    check("hung tool is given up on promptly", Date().timeIntervalSince(began) < 2)
+    check("failing tool reports failure", runTool(script("fail", "exit 3"), [], timeout: 1) == .failed)
+    check("missing tool reports failure", runTool(toolDir.appendingPathComponent("nope").path, [], timeout: 1) == .failed)
+    check("tool arguments are passed through", runTool(script("echo", "printf '%s' \"$1-$2\""), ["get", "--no-artwork"], timeout: 1) == .success(Data("get---no-artwork".utf8)))
     check("version compares numerically", ReleaseVersion("v1.10.0")! > ReleaseVersion("v1.9.3")!)
     check("version accepts optional v", ReleaseVersion("1.0.0") == ReleaseVersion("v1.0.0"))
     check("version compares major first", ReleaseVersion("2.0.0")! > ReleaseVersion("1.99.99")!)

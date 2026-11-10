@@ -32,6 +32,29 @@ private func audioProcesses() -> [AudioProcess]? {
     }
     return processes
 }
+enum ToolResult: Equatable { case success(Data), failed, timedOut }
+/// Runs a helper tool and returns what it printed. The output is drained while the tool runs: a tool that prints
+/// more than a pipe holds (64 KB) would otherwise block on the full pipe and never exit.
+func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval) -> ToolResult {
+    let process = Process(), pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments; process.standardOutput = pipe
+    process.standardInput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return .failed }
+    var output = Data()
+    let drained = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async {
+        output = pipe.fileHandleForReading.readDataToEndOfFile(); drained.signal()
+    }
+    if drained.wait(timeout: .now() + timeout) == .timedOut {
+        process.terminate()
+        // Give the reader a moment to see the pipe close; SIGKILL covers a tool that ignores SIGTERM.
+        if drained.wait(timeout: .now() + 0.5) == .timedOut { kill(process.processIdentifier, SIGKILL); _ = drained.wait(timeout: .now() + 0.5) }
+        return .timedOut
+    }
+    process.waitUntilExit()
+    return process.terminationStatus == 0 ? .success(output) : .failed
+}
 final class Media {
     private let queue = DispatchQueue(label: "holler.media")
     private var generation = 0
@@ -39,22 +62,30 @@ final class Media {
     private var mutedDevice: AudioObjectID?
     private var oldVolume: Float32?
     private var missingLogged = false
-    private func command(_ argument: String) -> Data? {
-        guard let executable = ["/opt/homebrew/bin/media-control", "/usr/local/bin/media-control"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+    private var plainGet = false
+    private func command(_ arguments: String...) -> Data? {
+        guard let executable = Media.tool() else {
             if !missingLogged { Log.event("media-control missing"); missingLogged = true }; return nil
         }
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = [argument]; process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(1)
-        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-        if process.isRunning { process.terminate(); Log.event("media-control timeout"); return nil }
-        guard process.terminationStatus == 0 else { return nil }
-        return pipe.fileHandleForReading.readDataToEndOfFile()
+        switch runTool(executable, arguments, timeout: 1) {
+        case .success(let data): return data
+        case .timedOut: Log.event("media-control timeout"); return nil
+        case .failed: return nil
+        }
+    }
+    static func tool() -> String? {
+        ["/opt/homebrew/bin/media-control", "/usr/local/bin/media-control"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+    private func nowPlaying() -> Data? {
+        // Without artwork the answer is a few hundred bytes instead of several hundred KB of base64.
+        if !plainGet, let data = command("get", "--no-artwork") { return data }
+        // An older media-control doesn't know --no-artwork; remember that and ask the plain way.
+        guard let data = command("get") else { return nil }
+        if !plainGet { plainGet = true; Log.event("media-control has no --no-artwork; using plain get") }
+        return data
     }
     private func snapshot() -> MediaSnapshot? {
-        guard let data = command("get"), let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let data = nowPlaying(), let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let playing = json["playing"] as? Bool else { return nil }
         return MediaSnapshot(playing: playing, bundleID: json["bundleIdentifier"] as? String,
                              pid: (json["processIdentifier"] as? NSNumber)?.int32Value)
