@@ -32,18 +32,24 @@ enum Caret {
         // AX's origin is the primary display's top left; other displays may have negative coordinates.
         CGRect(x: rect.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - rect.maxY, width: rect.width, height: rect.height)
     }
+    /// Electron apps and every Chromium-family browser (Chrome, Edge, Brave, Arc, Vivaldi, Opera, their beta
+    /// channels...) ship the engine as "<Name> Framework.framework", so no list of browsers needs keeping.
+    static func isChromium(bundle: URL) -> Bool {
+        let frameworks = bundle.appendingPathComponent("Contents/Frameworks")
+        return isChromium(frameworks: (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? [])
+    }
+    static func isChromium(frameworks: [String]) -> Bool {
+        frameworks.contains { $0.hasSuffix(" Framework.framework") || $0 == "Chromium Embedded Framework.framework" }
+    }
     static func capture() -> CaretTarget {
         let app = NSWorkspace.shared.frontmostApplication
         let pid = app?.processIdentifier ?? 0
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.2)
         if !enabledPIDs.contains(pid), let url = app?.bundleURL {
-            let frameworks = url.appendingPathComponent("Contents/Frameworks")
-            let electron = FileManager.default.fileExists(atPath: frameworks.appendingPathComponent("Electron Framework.framework").path)
-            let chromium = electron || ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium", "company.thebrowser.Browser"].contains(app?.bundleIdentifier ?? "")
             // Chromium and Electron build their text-range tree only when asked. AXManualAccessibility asks without
             // the side effects of AXEnhancedUserInterface (which upsets window animations / window managers).
-            if chromium { AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
+            if isChromium(bundle: url) { AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
             enabledPIDs.insert(pid)
         }
         let system = AXUIElementCreateSystemWide()

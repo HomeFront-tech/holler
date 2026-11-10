@@ -223,6 +223,10 @@ func runSelfTests() -> Int32 {
     check("draft release ignored", UpdatePlan.newerVersion(release("v2.0.0", draft: true), than: running) == nil)
     check("prerelease flag ignored", UpdatePlan.newerVersion(release("v2.0.0", prerelease: true), than: running) == nil)
     check("prerelease tag ignored", UpdatePlan.newerVersion(release("v2.0.0-beta"), than: running) == nil)
+    check("Electron app recognised", Caret.isChromium(frameworks: ["Electron Framework.framework", "Squirrel.framework"]))
+    check("Chrome-family browser recognised", Caret.isChromium(frameworks: ["Google Chrome Framework.framework"]) && Caret.isChromium(frameworks: ["Microsoft Edge Framework.framework"]))
+    check("embedded Chromium recognised", Caret.isChromium(frameworks: ["Chromium Embedded Framework.framework"]))
+    check("ordinary app not taken for Chromium", !Caret.isChromium(frameworks: ["Sparkle.framework", "Framework.framework"]) && !Caret.isChromium(frameworks: []))
     // Overlay layout (plain rectangles in, rectangles out; fonts are measured, nothing is shown).
     let screen = CGRect(x: 0, y: 0, width: 900, height: 600)
     let box = CGRect(x: 60, y: 380, width: 520, height: 160), chatBox = CGRect(x: 60, y: 14, width: 520, height: 44)
