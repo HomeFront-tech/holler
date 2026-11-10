@@ -14,6 +14,12 @@ func fn(_ down: Bool) {
     e.flags = down ? .maskSecondaryFn : []
     e.post(tap: .cghidEventTap)
 }
+let source = CGEventSource(stateID: .hidSystemState)
+func modifier(_ code: CGKeyCode, _ flags: CGEventFlags) {
+    guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { return }
+    e.type = .flagsChanged; e.flags = flags; e.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.02)
+}
 func key(_ code: CGKeyCode) {
     for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap) }
 }
@@ -31,10 +37,15 @@ case "seq":
         case "space": key(49)
         case "esc": key(53)
         case "pastelast":
+            // Like a real keyboard: the modifiers go down, V is pressed, the modifiers come back up. Without the
+            // releases the system goes on believing Cmd+Ctrl are held, and Holler rightly waits for them.
+            modifier(55, [.maskCommand]); modifier(59, [.maskCommand, .maskControl])
             for down in [true, false] {
-                let e = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down)
+                let e = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: down)
                 e?.flags = [.maskCommand, .maskControl]; e?.post(tap: .cghidEventTap)
             }
+            Thread.sleep(forTimeInterval: 0.05)
+            modifier(59, [.maskCommand]); modifier(55, [])
         default:
             if t.hasPrefix("sleep:"), let s = Double(t.dropFirst(6)) { Thread.sleep(forTimeInterval: s) }
         }

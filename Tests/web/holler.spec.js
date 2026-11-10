@@ -24,7 +24,9 @@ let clipboardBefore = '';
 
 const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', ...opts });
 const fn = (...args) => sh(FN, args);
+const ONLY = /^testing holler in the garden\.?\n?$/i; // nothing before it, nothing stray after it
 const count = (text) => (text.match(new RegExp(HEARD.source, 'gi')) || []).length;
+const keysSeen = (page) => page.evaluate(() => window.keys);
 
 test.beforeAll(() => {
   if (SIMULATE) return;
@@ -72,7 +74,7 @@ for (const [name, selector, read] of boxes) {
     await box.click();
     await dictate(page);
     await expect.poll(() => read(box), { timeout: 10_000 }).toMatch(HEARD);
-    expect(count(await read(box)), 'typed exactly once').toBe(1);
+    expect(await read(box), 'typed exactly once, with no stray spaces').toMatch(ONLY);
   });
 }
 
@@ -88,6 +90,10 @@ test('the clipboard is put back after typing', async ({ page }) => {
 
 test('text after existing words gets one leading space', async ({ page }) => {
   test.skip(SIMULATE, 'needs the real app');
+  // Holler reads the character before the caret through macOS accessibility. The Chromium that Playwright
+  // drives answers none of those questions (no focused element at all), so here the space cannot be added.
+  // tools/e2e.sh proves the rule in TextEdit. Set HOLLER_BROWSER_AX=1 to try it in a browser that does answer.
+  test.fixme(process.env.HOLLER_BROWSER_AX !== '1', "Playwright's Chromium exposes no text boxes to other apps");
   const box = page.locator('#prefilled');
   await box.click();
   await page.keyboard.press('End');
@@ -121,6 +127,7 @@ test('Esc cancels and types nothing', async ({ page }) => {
   fn('seq', 'fn+', 'sleep:1.0', 'esc', 'sleep:0.3', 'fn-');
   await page.waitForTimeout(3000);
   expect(await box.inputValue()).toBe('');
+  expect(await keysSeen(page), 'the page never sees the Esc').not.toContain('Escape');
 });
 
 test('Fn+Space keeps listening hands-free until the next Fn', async ({ page }) => {
@@ -129,7 +136,8 @@ test('Fn+Space keeps listening hands-free until the next Fn', async ({ page }) =
   await box.click();
   fn('seq', 'fn+', 'sleep:0.1', 'space', 'sleep:0.1', 'fn-', 'sleep:2.0', 'fn+', 'sleep:0.05', 'fn-');
   await expect.poll(() => box.inputValue(), { timeout: 10_000 }).toMatch(HEARD);
-  expect(await box.inputValue(), 'the Space of Fn+Space is not typed').not.toMatch(/^ | {2}/);
+  expect(await keysSeen(page), 'the page never sees the Space of Fn+Space').not.toContain(' ');
+  expect(await box.inputValue(), 'and no space is typed').toMatch(ONLY);
 });
 
 test('Cmd+Ctrl+V types the last dictation again in another box', async ({ page }) => {
@@ -139,6 +147,11 @@ test('Cmd+Ctrl+V types the last dictation again in another box', async ({ page }
   await dictate(page);
   await expect.poll(() => first.inputValue(), { timeout: 10_000 }).toMatch(HEARD);
   await other.click();
+  // Holler puts the clipboard back 0.3 s after a dictation lands and takes no new paste until then; a person
+  // can't click another box and press three keys that fast, but a script can.
+  await page.waitForTimeout(600);
   fn('seq', 'pastelast');
   await expect.poll(() => other.inputValue(), { timeout: 6_000 }).toMatch(HEARD);
+  // The page does see the two Cmd+V presses Holler makes to paste; a third V would be yours leaking through.
+  expect((await keysSeen(page)).filter((k) => k === 'v').length, 'your own V is swallowed').toBe(2);
 });

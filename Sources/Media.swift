@@ -84,11 +84,12 @@ final class Media {
         ["/opt/homebrew/bin/media-control", "/usr/local/bin/media-control"].first { FileManager.default.isExecutableFile(atPath: $0) }
     }
     private func nowPlaying() -> Data? {
-        // Without artwork the answer is a few hundred bytes instead of several hundred KB of base64.
-        if !plainGet, let data = command("get", "--no-artwork") { return data }
-        // An older media-control doesn't know --no-artwork; remember that and ask the plain way.
+        // Without artwork the answer is a few hundred bytes instead of several hundred KB of base64. And a plain
+        // `get` pretends nothing is playing when the media has no title (a QuickTime file, some web video).
+        if !plainGet, let data = command("get", "--no-artwork", "--allow-missing-title") { return data }
+        // An older media-control doesn't know those options; remember that and ask the plain way.
         guard let data = command("get") else { return nil }
-        if !plainGet { plainGet = true; Log.event("media-control has no --no-artwork; using plain get") }
+        if !plainGet { plainGet = true; Log.event("media-control is an older version; using plain get") }
         return data
     }
     private func snapshot() -> MediaSnapshot? {

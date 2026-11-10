@@ -54,7 +54,9 @@ enum Caret {
         }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.2)
-        guard let focused = attribute(system, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+        // Some apps (Chromium among them) fail the system-wide question but answer when asked directly.
+        guard let focused = attribute(system, kAXFocusedUIElementAttribute) ?? attribute(appElement, kAXFocusedUIElementAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else {
             return CaretTarget(pid: pid)
         }
         let element = focused as! AXUIElement

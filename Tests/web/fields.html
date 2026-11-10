@@ -18,4 +18,9 @@
 <input id="prefilled" type="text" value="Notes:">
 <label for="other">Another box</label>
 <input id="other" type="text">
+<script>
+  // What the page itself saw of the keyboard, so tests can prove a key Holler should swallow never arrived.
+  window.keys = [];
+  addEventListener('keydown', (e) => window.keys.push(e.key), true);
+</script>
 </html>

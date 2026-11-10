@@ -9,8 +9,9 @@ FN=$PWD/build/fn-press
 swiftc -O tools/fn-press.swift -o $FN 2>/dev/null || { echo "FAIL build fn-press"; exit 1; }
 pgrep -x Holler >/dev/null || { echo "FAIL Holler is not running"; exit 1; }
 pass=0; fail=0
-ok()  { print "PASS $1"; ((pass++)); }
-bad() { print "FAIL $1"; ((fail++)); }
+# `((n++))` reports failure when n was 0, which would set off the `|| bad` after the very first pass.
+ok()  { print "PASS $1"; ((pass++)); return 0 }
+bad() { print "FAIL $1"; ((fail++)); return 0 }
 doc() { osascript -e 'tell application "TextEdit" to get text of document 1' 2>/dev/null }
 count() { print -r -- "$1" | grep -o "the garden" | wc -l | tr -d ' ' }
 logmark() { wc -l < ~/Library/Logs/Holler/holler.log | tr -d ' ' }
@@ -67,12 +68,12 @@ osascript -e "tell application \"QuickTime Player\" to open POSIX file \"$OUT/mu
           -e 'tell application "QuickTime Player" to set audio volume of document 1 to 0.05' \
           -e 'tell application "QuickTime Player" to play document 1' >/dev/null 2>&1
 sleep 1.5
-media-control get > $OUT/6-before.json
+media-control get --no-artwork --allow-missing-title > $OUT/6-before.json
 if grep -q '"playing":true' $OUT/6-before.json; then
   osascript -e 'tell application "TextEdit" to activate' >/dev/null; sleep 1
   $FN hold 3 &
-  sleep 1.8; media-control get > $OUT/6-during.json
-  wait; sleep 3; media-control get > $OUT/6-after.json
+  sleep 1.8; media-control get --no-artwork --allow-missing-title > $OUT/6-during.json
+  wait; sleep 3; media-control get --no-artwork --allow-missing-title > $OUT/6-after.json
   grep -q '"playing":false' $OUT/6-during.json && ok "media paused while talking" || bad "media not paused: $(cat $OUT/6-during.json)"
   grep -q '"playing":true' $OUT/6-after.json && ok "media resumed after" || bad "media not resumed: $(cat $OUT/6-after.json)"
 else

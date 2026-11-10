@@ -11,9 +11,9 @@ cd "${0:A:h}/.."
 OUT=$PWD/build/test; rm -rf $OUT; mkdir -p $OUT
 BIN=$PWD/build/Holler.app/Contents/MacOS/Holler
 pass=0; fail=0; skip=0
-ok()   { print "PASS $1"; ((pass++)) }
-bad()  { print "FAIL $1"; ((fail++)) }
-skip() { print "SKIP $1"; ((skip++)) }
+ok()   { print "PASS $1"; ((pass++)); return 0 }
+bad()  { print "FAIL $1"; ((fail++)); return 0 }
+skip() { print "SKIP $1"; ((skip++)); return 0 }
 
 print "== build and self-tests"
 if ./build.sh > $OUT/build.txt 2>&1; then ok "build"; else bad "build (see build/test/build.txt)"; tail -5 $OUT/build.txt; exit 1; fi
