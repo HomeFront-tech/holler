@@ -4,7 +4,7 @@ import Speech
 import ServiceManagement
 import ApplicationServices
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let hotkeys = Hotkeys(), dictation = Dictation(), ghost = Ghost(), inserter = Inserter(), media = Media()
     private let updater = Updater()
     private var status: NSStatusItem!
@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private enum Phase { case idle, prepared, recording, finishing }
     private var phase = Phase.idle
     private var recording = false
+    // A failure that arrived before the hold was confirmed; shown only if the press turns out to be a real hold,
+    // so Fn+arrow on a Mac with no microphone stays silent.
+    private var earlyFailure: Dictation.Failure?
     private var terminating = false
     private var termSource: DispatchSourceSignal?
     private let defaults = UserDefaults.standard
@@ -35,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Ask from a run-loop block, not from inside this main-queue handler (see Media.finish(viaRunLoop:)).
         termSource?.setEventHandler { RunLoop.main.perform { NSApp.terminate(nil) } }
         termSource?.resume()
-        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "fnExcludedApps": [String](), "micListeners": [String]()])
+        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "punctuation": true, "fnExcludedApps": [String](), "micListeners": [String]()])
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updater.isIdle = { [weak self] in
             guard let self else { return false }
@@ -46,7 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updater.start()
         dictation.words = { [weak self] in self?.words() ?? [] }
         dictation.onText = { [weak self] in self?.ghost.update($0) }
-        dictation.onError = { [weak self] in self?.failedSession() }
+        dictation.punctuation = { UserDefaults.standard.bool(forKey: "punctuation") }
+        dictation.onError = { [weak self] in self?.failedSession($0) }
         hotkeys.onAction = { [weak self] in self?.act($0) }
         _ = words()
         media.restoreAfterCrash()
@@ -78,18 +82,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !updater.installing, !terminating else { hotkeys.completed(); return }
         switch action {
         case .prepare:
-            generation += 1; phase = .idle
+            generation += 1; phase = .idle; earlyFailure = nil
             guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
                   SFSpeechRecognizer.authorizationStatus() == .authorized else { hotkeys.completed(); permissions(); return }
             phase = .prepared
             dictation.prepare()
         case .start:
-            guard phase == .prepared else { return }
+            guard phase == .prepared else {
+                if let failure = earlyFailure { earlyFailure = nil; hotkeys.completed(); explain(failure, at: Caret.capture()) }
+                return
+            }
             phase = .recording
             recording = true; target = Caret.capture(); ghost.show(at: target); icon("mic.fill")
             sound("Tink"); media.start(pause: defaults.bool(forKey: "pauseAudio"), mute: defaults.bool(forKey: "muteAudio"))
             dictation.start(); Log.event("recording started")
-        case .abort: phase = .idle; dictation.cancel()
+        case .abort: phase = .idle; earlyFailure = nil; dictation.cancel()
         case .cancel:
             // The tap also sends cancel when macOS re-enables it; with nothing running that must stay silent.
             guard phase != .idle else { return }
@@ -103,13 +110,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             phase = .finishing
             let gen = generation
             recording = false; icon("waveform")
-            dictation.finish { [weak self] text in
+            dictation.finish { [weak self] outcome in
                 guard let self, self.generation == gen else { return }
-                if text.isEmpty { self.ghost.hide(); self.finishUI(gen); return }
+                let text = outcome.text
+                if text.isEmpty {
+                    // A long hold that produced nothing deserves a word; a short one was probably a slip.
+                    if outcome.seconds >= 1.5 {
+                        self.ghost.notice(outcome.silent ? "No sound is coming from the microphone." : "Didn't catch that.", at: self.target)
+                    } else { self.ghost.hide() }
+                    self.finishUI(gen); return
+                }
                 self.inserter.remember(text); self.hotkeys.setLastExists(true)
                 self.inserter.paste(text, target: self.target) { success in
                     guard self.generation == gen else { return }
-                    if success { self.ghost.hide() } else { self.ghost.failed(at: self.target) }
+                    if success { self.ghost.hide() } else { self.ghost.notice(Self.pasteFailed, at: self.target) }
                     self.finishUI(gen)
                 }
             }
@@ -117,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A concurrent paste could overwrite an in-flight clipboard promise; keep one insertion at a time.
             guard !inserter.busy, !inserter.lastText.isEmpty else { return }
             let current = Caret.capture()
-            inserter.paste(inserter.lastText, target: current) { success in if !success { self.ghost.failed(at: current) } }
+            inserter.paste(inserter.lastText, target: current) { success in if !success { self.ghost.notice(Self.pasteFailed, at: current) } }
         }
     }
     private func finishUI(_ gen: Int) {
@@ -126,11 +140,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         phase = .idle; icon("mic"); hotkeys.completed()
         media.finish { if self.generation == gen { self.sound("Pop") } }
     }
-    private func failedSession() {
+    private static let pasteFailed = "Couldn't type here. Cmd+Ctrl+V pastes it."
+    private func explain(_ failure: Dictation.Failure, at target: CaretTarget) {
+        let microphone = failure == .noMicrophone || failure == .microphone
+        ghost.notice(microphone ? "Holler can't reach a microphone." : "Dictation isn't available right now.", at: target)
+        status.button?.toolTip = "Last problem: \(failure.rawValue). Check Permissions… and that a microphone is connected."
+    }
+    private func failedSession(_ failure: Dictation.Failure) {
+        let early = phase == .prepared
         phase = .idle
-        generation += 1; let gen = generation
-        recording = false; ghost.hide(); icon("mic"); hotkeys.completed()
-        media.finish { if self.generation == gen { self.status.button?.toolTip = "Microphone or offline dictation unavailable. Check Permissions and installed Dictation assets." } }
+        generation += 1
+        recording = false; icon("mic")
+        if early { earlyFailure = failure; return } // Fn is still deciding between a tap and a hold
+        hotkeys.completed(); explain(failure, at: target)
+        media.finish()
     }
     @objc private func sleeping() {
         phase = .idle
@@ -140,18 +163,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         if let title = updater.menuTitle {
             let update = NSMenuItem(title: title, action: #selector(installUpdate), keyEquivalent: "")
-            update.target = self; update.isEnabled = !updater.installing; menu.addItem(update); menu.addItem(.separator())
+            update.target = self; menu.addItem(update); menu.addItem(.separator())
         }
         let info = NSMenuItem(title: "Hold Fn to talk. Fn+Space hands-free. Esc cancels.", action: nil, keyEquivalent: "")
         info.isEnabled = false; menu.addItem(info); menu.addItem(.separator())
-        for (title, key) in [("Pause audio while I talk", "pauseAudio"), ("Mute anything else that's playing", "muteAudio"), ("Sounds", "sounds"), ("Install updates automatically", "autoUpdate")] {
+        for (title, key) in [("Punctuation and capitals", "punctuation"), ("Pause audio while I talk", "pauseAudio"), ("Mute anything else that's playing", "muteAudio"), ("Sounds", "sounds"), ("Install updates automatically", "autoUpdate")] {
             let item = NSMenuItem(title: title, action: #selector(toggle(_:)), keyEquivalent: "")
             item.target = self; item.representedObject = key; item.state = defaults.bool(forKey: key) ? .on : .off; menu.addItem(item)
         }
         let login = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self; login.state = SMAppService.mainApp.status == .enabled ? .on : .off; menu.addItem(login)
         menu.addItem(.separator())
-        for (title, action) in [("Check for Updates…", #selector(checkUpdates)), ("Edit word list…", #selector(editWords)), ("Permissions…", #selector(permissions)), ("Quit Holler", #selector(quit))] {
+        for (title, action) in [("Copy last dictation", #selector(copyLast)), ("Check for Updates…", #selector(checkUpdates)), ("Edit word list…", #selector(editWords)), ("Permissions…", #selector(permissions)), ("Quit Holler", #selector(quit))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: ""); item.target = self; menu.addItem(item)
         }
         status.menu = menu
@@ -160,6 +183,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let key = item.representedObject as? String else { return }
         defaults.set(!defaults.bool(forKey: key), forKey: key); menu()
         if key == "autoUpdate" { updater.settingsChanged() }
+    }
+    // The menu enables items itself (autoenablesItems), so the two that can be unavailable are decided here.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(copyLast) { return !inserter.lastText.isEmpty }
+        if item.action == #selector(installUpdate) { return !updater.installing }
+        return true
+    }
+    // For when the text couldn't be typed and Cmd+Ctrl+V isn't handy: an ordinary copy, at your request.
+    @objc private func copyLast() {
+        guard !inserter.busy, !inserter.lastText.isEmpty else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(inserter.lastText, forType: .string)
     }
     @objc private func checkUpdates() { updater.check() }
     @objc private func installUpdate() { updater.activate() }

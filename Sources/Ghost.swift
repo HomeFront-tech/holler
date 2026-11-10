@@ -37,7 +37,7 @@ final class Ghost {
             }
         }
     }
-    func update(_ text: String) {
+    func update(_ text: String, listening: Bool = true) {
         let anchor = target.caret.map { CGPoint(x: $0.midX, y: $0.midY) }
             ?? target.frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) ?? NSScreen.main
@@ -48,7 +48,7 @@ final class Ghost {
         let maxWidth = bubble ? 420.0 : max(120, min(600, (target.frame?.maxX ?? visible.maxX) - x))
         label.font = font
         label.textColor = bubble ? NSColor.white.withAlphaComponent(0.72) : NSColor.labelColor.withAlphaComponent(0.45)
-        label.stringValue = text.isEmpty ? "●" : text + "  ●"
+        label.stringValue = !listening ? text : text.isEmpty ? "●" : text + "  ●"
         let rect = (label.stringValue as NSString).boundingRect(with: NSSize(width: maxWidth - 20, height: 1000),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
         let width = min(maxWidth, max(40, ceil(rect.width) + 20)), height = max(line, ceil(rect.height)) + (bubble ? 16 : 4)
@@ -68,9 +68,10 @@ final class Ghost {
             }
         } else { panel.orderOut(nil) }
     }
-    func failed(at target: CaretTarget) {
+    /// A short message in the bubble (a paste that didn't land, nothing heard, no microphone); gone after 3 s.
+    func notice(_ message: String, at target: CaretTarget) {
         show(at: target, forceBubble: true); pulse?.invalidate(); pulse = nil
-        update("Couldn't type here. Cmd+Ctrl+V pastes it.")
+        update(message, listening: false)
         let rev = revision
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if self.revision == rev { self.hide() } }
     }

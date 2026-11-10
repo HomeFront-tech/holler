@@ -10,7 +10,9 @@ if let index = args.firstIndex(of: "--transcribe") {
         fputs("Transcription failed: speech service timed out after 30 seconds\n", stderr); exit(1)
     }
     Task {
-        do { print(try await transcribeFile(args[index + 1])); exit(0) }
+        // Same punctuation setting as live dictation; --plain forces Apple's raw, unpunctuated text.
+        let punctuation = !args.contains("--plain") && (UserDefaults.standard.object(forKey: "punctuation") as? Bool ?? true)
+        do { print(try await transcribeFile(args[index + 1], punctuation: punctuation)); exit(0) }
         catch { fputs("Transcription failed: \(error)\n", stderr); exit(1) }
     }
     RunLoop.main.run()
@@ -27,6 +29,11 @@ if let index = args.firstIndex(of: "--transcribe") {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { ghost.hide(); app.terminate(nil) }
         app.run()
     } else {
+        // Two copies would both hear Fn and type everything twice (a fresh build started beside the installed one).
+        if let id = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+            fputs("Holler is already running.\n", stderr); exit(0)
+        }
         let delegate = AppDelegate(); app.delegate = delegate; app.run()
     }
 }
