@@ -14,8 +14,8 @@ if let index = args.firstIndex(of: "--transcribe") {
         fputs("Transcription failed: speech service timed out after 30 seconds\n", stderr); exit(1)
     }
     Task {
-        // Same punctuation setting as live dictation; --plain forces Apple's raw, unpunctuated text.
-        let punctuation = !args.contains("--plain") && (UserDefaults.standard.object(forKey: "punctuation") as? Bool ?? true)
+        // Same punctuation setting as live dictation unless --punctuated or --plain (Apple's raw text) says otherwise.
+        let punctuation = !args.contains("--plain") && (args.contains("--punctuated") || UserDefaults.standard.object(forKey: "punctuation") as? Bool ?? true)
         do { print(try await transcribeFile(args[index + 1], punctuation: punctuation)); exit(0) }
         catch { fputs("Transcription failed: \(error)\n", stderr); exit(1) }
     }

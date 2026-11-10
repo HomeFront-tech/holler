@@ -35,6 +35,9 @@ final class Hotkeys {
         let result = machine.handle(event, now: now, frontmostBundleID: frontmost, hasLastText: lastExists, excludedApps: excludedApps)
         let due = machine.state == .pending ? machine.holdDue : nil
         let holding = machine.state == .holding
+        // Hand the actions over before letting go of the lock: events arrive on the tap thread and on the main
+        // thread (completed), and the app must see their actions in the order the machine decided them.
+        for action in result.actions { DispatchQueue.main.async { self.onAction(action) } }
         lock.unlock()
         var ticked = false
         if case .tick = event { ticked = true }
@@ -45,7 +48,6 @@ final class Hotkeys {
             CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
         }
         if holding, result.actions.contains(.start) { watchRelease() }
-        for action in result.actions { DispatchQueue.main.async { self.onAction(action) } }
         return result.swallow
     }
     private func fnPhysicallyDown() -> Bool { CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn) }

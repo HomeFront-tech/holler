@@ -194,6 +194,8 @@ func runSelfTests() -> Int32 {
     let began = Date()
     check("hung tool times out", runTool(script("hang", "sleep 5"), [], timeout: 0.3) == .timedOut)
     check("hung tool is given up on promptly", Date().timeIntervalSince(began) < 2)
+    let closed = Date()
+    check("tool that closes its output and hangs still times out", runTool(script("mute", "exec >&-; sleep 5"), [], timeout: 0.3) == .timedOut && Date().timeIntervalSince(closed) < 2)
     check("failing tool reports failure", runTool(script("fail", "exit 3"), [], timeout: 1) == .failed)
     check("missing tool reports failure", runTool(toolDir.appendingPathComponent("nope").path, [], timeout: 1) == .failed)
     check("tool arguments are passed through", runTool(script("echo", "printf '%s' \"$1-$2\""), ["get", "--no-artwork"], timeout: 1) == .success(Data("get---no-artwork".utf8)))

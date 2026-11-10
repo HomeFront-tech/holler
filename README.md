@@ -11,7 +11,8 @@ subscription, and it idles at about 35 MB of memory.
 - **Fn+Space** for hands-free: let go of Fn and keep talking; press Fn again to finish.
 - **Esc** cancels. **Cmd+Ctrl+V** pastes your last dictation again.
 - **Music and videos pause while you talk** and pick up again when you're done (optional, see below).
-- **Word for word.** Holler types exactly what Apple hears, with Apple's punctuation. No AI rewriting.
+- **Word for word.** Holler types exactly what Apple hears, with Apple's own punctuation and capitals (a menu
+  switch turns those off). No AI rewriting.
 - **Updates itself** from this repo's releases.
 
 ## Requirements
@@ -46,9 +47,12 @@ Holler adds itself to your login items so it's always there. Turn that off from 
 | **Fn+Space**, then let go | Hands-free. Press **Fn** again to finish. |
 | **Esc** while listening | Cancels. Nothing is typed. |
 | **Cmd+Ctrl+V** | Pastes your last dictation again (handy if you clicked away). |
+| Press **Fn** again right after letting go | The next dictation starts as soon as the last one has been typed. |
 
 Where an app doesn't report its text cursor (some terminals and custom editors), the grey words show in a small
-bubble under the text box instead.
+bubble under the text box instead. A long dictation shows its newest few lines. If a hold types nothing, the
+bubble says why ("Didn't catch that", "No sound is coming from the microphone"). The menu's **Copy last dictation**
+puts your last dictation on the clipboard.
 
 **How the text gets in.** Holler briefly puts the text on the clipboard, presses Cmd+V for you, then puts back
 whatever you had copied before. It marks that moment as private so clipboard managers skip it.
@@ -100,6 +104,10 @@ permissions carry over. Turn off **Install updates automatically** in the menu t
 - **"Couldn't type here":** the app you were in didn't accept a paste (or you switched apps). Press Cmd+Ctrl+V in
   the right box.
 - **No grey words, only the bubble:** that app doesn't expose its text cursor to macOS. Typing still works.
+- **"No sound is coming from the microphone":** the Mac's input device is silent. Check **System Settings → Sound →
+  Input** (a virtual or muted device may have become the default).
+- **Something went wrong and you want to know what:** `~/Library/Logs/Holler/holler.log` says why a dictation failed
+  and how long each step took (never what you said).
 - **Media doesn't pause:** install `media-control` (`brew install media-control`). Only apps that show up in
   macOS's Now Playing can be paused.
 
@@ -118,9 +126,20 @@ login keychain). Signing every build with the same identity is what keeps macOS 
 A copy you built yourself is signed by your own identity, so it won't install the official releases; update it with
 `git pull && ./build.sh --open`.
 
-Other handy modes: `Holler --selftest`, `Holler --transcribe file.aiff` (transcribe an audio file and print it),
-`Holler --ghost-demo` (show the overlay for a few seconds). `tools/e2e.sh` is a live end-to-end test that drives
-TextEdit and QuickTime and presses Fn by software (`tools/fn-press.swift`).
+Other handy modes: `Holler --selftest`, `Holler --transcribe file.aiff` (transcribe an audio file and print it;
+`--plain` for no punctuation), `Holler --ghost-demo` (show the overlay for a few seconds), `Holler --ghost-pictures
+DIR` (draw the overlay for sample text boxes into PNG files without opening a window).
+
+### Tests
+
+- `tools/test.sh`: the safe suite. Builds, runs the self-tests, sends spoken test files through Apple's recogniser,
+  draws the overlay pictures and self-checks the browser tests. It never touches the installed app, keyboard,
+  clipboard, microphone or screen.
+- `tools/e2e.sh`: live end-to-end test of the running app. Drives TextEdit and QuickTime and presses Fn by software
+  (`tools/fn-press.swift`), feeding a spoken file instead of the microphone.
+- `Tests/web` ([Playwright](https://playwright.dev)): dictation into real browser text boxes (one-line, multi-line,
+  rich text), spacing, back-to-back dictations, Esc, hands-free, Cmd+Ctrl+V, clipboard. `npm install`, then
+  `npm run live` (takes over the Mac for about a minute) or `npm run selfcheck` (headless, no Holler needed).
 
 ## Releasing (maintainers)
 

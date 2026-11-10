@@ -48,13 +48,18 @@ func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval)
     DispatchQueue.global(qos: .userInitiated).async {
         output = pipe.fileHandleForReading.readDataToEndOfFile(); drained.signal()
     }
-    if drained.wait(timeout: .now() + timeout) == .timedOut {
+    let deadline = Date().addingTimeInterval(timeout)
+    let read = drained.wait(timeout: .now() + timeout) == .success
+    // The deadline covers the tool itself too: one that closes its output and then hangs must not hold us up.
+    while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+    if !read || process.isRunning {
         process.terminate()
-        // Give the reader a moment to see the pipe close; SIGKILL covers a tool that ignores SIGTERM.
-        if drained.wait(timeout: .now() + 0.5) == .timedOut { kill(process.processIdentifier, SIGKILL); _ = drained.wait(timeout: .now() + 0.5) }
+        let grace = Date().addingTimeInterval(0.5)
+        while process.isRunning && Date() < grace { Thread.sleep(forTimeInterval: 0.005) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) } // ignored SIGTERM
+        _ = drained.wait(timeout: .now() + 0.5)
         return .timedOut
     }
-    process.waitUntilExit()
     return process.terminationStatus == 0 ? .success(output) : .failed
 }
 final class Media {

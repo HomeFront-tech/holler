@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Holler test boxes</title>
+<style>
+  body { font: 16px -apple-system, sans-serif; margin: 32px; max-width: 640px; }
+  label { display: block; margin: 18px 0 6px; color: #555; }
+  input, textarea, [contenteditable] { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  textarea, [contenteditable] { min-height: 90px; }
+</style>
+<label for="line">One-line box</label>
+<input id="line" type="text">
+<label for="area">Multi-line box</label>
+<textarea id="area"></textarea>
+<label for="rich">Rich-text box (contenteditable)</label>
+<div id="rich" contenteditable="true" role="textbox" aria-multiline="true"></div>
+<label for="prefilled">Box that already has text</label>
+<input id="prefilled" type="text" value="Notes:">
+<label for="other">Another box</label>
+<input id="other" type="text">
+</html>

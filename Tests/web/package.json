@@ -1,0 +1,12 @@
+{
+  "name": "holler-web-tests",
+  "private": true,
+  "description": "Dictating into real browser text boxes, driven by Playwright",
+  "scripts": {
+    "selfcheck": "HOLLER_SIMULATE=1 playwright test",
+    "live": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0"
+  }
+}

@@ -1,0 +1,144 @@
+// Dictating into real browser text boxes.
+//
+//   npm run live        Holler must be running. Takes over the keyboard, clipboard and front window for about a
+//                       minute: opens a browser window, presses Fn by software (build/fn-press) and feeds Holler a
+//                       spoken test file instead of the microphone (the testAudioFile hook).
+//   npm run selfcheck   No Holler, no window: the same page and checks with the text typed by Playwright itself,
+//                       to prove the harness works. Safe to run any time.
+const { test, expect, chromium } = require('@playwright/test');
+const { execFileSync, spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const SIMULATE = process.env.HOLLER_SIMULATE === '1';
+const REPO = path.resolve(__dirname, '../..');
+const FN = path.join(REPO, 'build/fn-press');
+const DOMAIN = 'com.github.homefront-tech.holler';
+const PAGE = 'file://' + path.join(__dirname, 'fields.html');
+const SAID = 'Testing Holler in the garden';
+const HEARD = /testing holler in the garden/i;
+const SENTINEL = 'HOLLER-CLIPBOARD-SENTINEL';
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'holler-web-'));
+let clipboardBefore = '';
+
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', ...opts });
+const fn = (...args) => sh(FN, args);
+const count = (text) => (text.match(new RegExp(HEARD.source, 'gi')) || []).length;
+
+test.beforeAll(() => {
+  if (SIMULATE) return;
+  if (spawnSync('pgrep', ['-x', 'Holler']).status !== 0) throw new Error('Holler is not running');
+  if (!fs.existsSync(FN)) sh('swiftc', ['-O', path.join(REPO, 'tools/fn-press.swift'), '-o', FN]);
+  if (!/can post events/.test(fn('check'))) throw new Error('This terminal needs Accessibility permission to press Fn');
+  const speech = path.join(work, 'speech.aiff');
+  sh('say', ['-o', speech, SAID]);
+  clipboardBefore = sh('pbpaste', []);
+  sh('defaults', ['write', DOMAIN, 'testAudioFile', speech]);
+});
+
+test.afterAll(() => {
+  if (!SIMULATE) {
+    spawnSync('defaults', ['delete', DOMAIN, 'testAudioFile']);
+    spawnSync('pbcopy', [], { input: clipboardBefore });
+  }
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
+test.beforeEach(async ({ page }) => {
+  await page.goto(PAGE);
+  if (SIMULATE) return;
+  // Holler types into the frontmost app, so the test browser has to be it.
+  const app = chromium.executablePath().replace(/\.app\/.*$/, '.app');
+  spawnSync('open', ['-a', app]);
+  await page.bringToFront();
+  await page.waitForTimeout(600);
+});
+
+// Hold Fn for as long as the test sentence takes, as a person would.
+async function dictate(page) {
+  if (SIMULATE) { await page.keyboard.insertText(SAID); return; }
+  fn('hold', '2.5');
+}
+const boxes = [
+  ['one-line box', '#line', (l) => l.inputValue()],
+  ['multi-line box', '#area', (l) => l.inputValue()],
+  ['rich-text box', '#rich', (l) => l.innerText()],
+];
+
+for (const [name, selector, read] of boxes) {
+  test(`dictation lands in a ${name}`, async ({ page }) => {
+    const box = page.locator(selector);
+    await box.click();
+    await dictate(page);
+    await expect.poll(() => read(box), { timeout: 10_000 }).toMatch(HEARD);
+    expect(count(await read(box)), 'typed exactly once').toBe(1);
+  });
+}
+
+test('the clipboard is put back after typing', async ({ page }) => {
+  test.skip(SIMULATE, 'needs the real app');
+  spawnSync('pbcopy', [], { input: SENTINEL });
+  const box = page.locator('#line');
+  await box.click();
+  await dictate(page);
+  await expect.poll(() => box.inputValue(), { timeout: 10_000 }).toMatch(HEARD);
+  await expect.poll(() => sh('pbpaste', []), { timeout: 5_000 }).toBe(SENTINEL);
+});
+
+test('text after existing words gets one leading space', async ({ page }) => {
+  test.skip(SIMULATE, 'needs the real app');
+  const box = page.locator('#prefilled');
+  await box.click();
+  await page.keyboard.press('End');
+  await dictate(page);
+  await expect.poll(() => box.inputValue(), { timeout: 10_000 }).toMatch(/^Notes: testing holler in the garden/i);
+});
+
+test('a second dictation right behind the first is not dropped', async ({ page }) => {
+  test.skip(SIMULATE, 'needs the real app');
+  const box = page.locator('#area');
+  await box.click();
+  // Let go and press again straight away, before the first sentence has been typed in.
+  fn('seq', 'fn+', 'sleep:2.5', 'fn-', 'sleep:0.02', 'fn+', 'sleep:2.5', 'fn-');
+  await expect.poll(async () => count(await box.inputValue()), { timeout: 12_000 }).toBe(2);
+  expect(await box.inputValue()).not.toMatch(/ {2}/);
+});
+
+test('a quick Fn tap types nothing', async ({ page }) => {
+  test.skip(SIMULATE, 'needs the real app');
+  const box = page.locator('#line');
+  await box.click();
+  fn('tap');
+  await page.waitForTimeout(2500);
+  expect(await box.inputValue()).toBe('');
+});
+
+test('Esc cancels and types nothing', async ({ page }) => {
+  test.skip(SIMULATE, 'needs the real app');
+  const box = page.locator('#line');
+  await box.click();
+  fn('seq', 'fn+', 'sleep:1.0', 'esc', 'sleep:0.3', 'fn-');
+  await page.waitForTimeout(3000);
+  expect(await box.inputValue()).toBe('');
+});
+
+test('Fn+Space keeps listening hands-free until the next Fn', async ({ page }) => {
+  test.skip(SIMULATE, 'needs the real app');
+  const box = page.locator('#area');
+  await box.click();
+  fn('seq', 'fn+', 'sleep:0.1', 'space', 'sleep:0.1', 'fn-', 'sleep:2.0', 'fn+', 'sleep:0.05', 'fn-');
+  await expect.poll(() => box.inputValue(), { timeout: 10_000 }).toMatch(HEARD);
+  expect(await box.inputValue(), 'the Space of Fn+Space is not typed').not.toMatch(/^ | {2}/);
+});
+
+test('Cmd+Ctrl+V types the last dictation again in another box', async ({ page }) => {
+  test.skip(SIMULATE, 'needs the real app');
+  const first = page.locator('#line'), other = page.locator('#other');
+  await first.click();
+  await dictate(page);
+  await expect.poll(() => first.inputValue(), { timeout: 10_000 }).toMatch(HEARD);
+  await other.click();
+  fn('seq', 'pastelast');
+  await expect.poll(() => other.inputValue(), { timeout: 6_000 }).toMatch(HEARD);
+});
