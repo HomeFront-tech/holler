@@ -22,8 +22,13 @@ struct HotkeyMachine {
     private var pendingSince: TimeInterval = 0
     private var ignoredFn = false
     private var finishingFnChord = false
+    // Fn pressed again while the previous dictation is still being typed in: when Fn went down, if it is still a
+    // candidate hold. Without this the press was dropped and the whole next sentence went nowhere.
+    private var queuedSince: TimeInterval?
     private var swallowed: Set<UInt16> = []
     static let holdThreshold: TimeInterval = 0.25
+    /// When a pending press turns into a hold (meaningful only while `state == .pending`).
+    var holdDue: TimeInterval { pendingSince + Self.holdThreshold }
 
     mutating func handle(_ event: Event, now: TimeInterval,
                          frontmostBundleID: String? = nil,
@@ -46,10 +51,11 @@ struct HotkeyMachine {
                 case .handsFree:
                     state = .finishing; finishingFnChord = true
                     result.actions = [.finish]
+                case .finishing: queuedSince = now
                 default: break
                 }
             } else {
-                finishingFnChord = false
+                finishingFnChord = false; queuedSince = nil
                 if ignoredFn { ignoredFn = false; return result }
                 switch state {
                 case .pending: state = .idle; result.actions = [.abort]
@@ -60,6 +66,7 @@ struct HotkeyMachine {
             // flagsChanged always passes, including Fn releases after a swallowed chord.
         case .keyDown(let code, let command, let control):
             if swallowed.contains(code) { result.swallow = true; return result }
+            queuedSince = nil // Fn+key, not a hold
             if code == 9 && command && control && hasLastText {
                 if state == .pending { state = .idle; result.actions.append(.abort) }
                 result.actions.append(.pasteLast)
@@ -88,8 +95,16 @@ struct HotkeyMachine {
         case .completed:
             state = .idle
             finishingFnChord = false
+            if let since = queuedSince, fnDown {
+                // The queued press becomes this dictation; a hold that is already long enough starts at once.
+                pendingSince = since
+                if now - since >= Self.holdThreshold { state = .holding; result.actions = [.prepare, .start] }
+                else { state = .pending; result.actions = [.prepare] }
+            }
+            queuedSince = nil
         case .reset(let down):
             state = .idle; fnDown = down; ignoredFn = false; finishingFnChord = false; swallowed.removeAll()
+            queuedSince = nil
         }
         return result
     }

@@ -14,6 +14,7 @@ final class Hotkeys {
     private var starting = false
     private var observer: NSObjectProtocol?
     private var generation = 0
+    private var releaseWatch: CFRunLoopTimer?
     init() {
         refreshFrontmost()
         observer = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
@@ -30,15 +31,58 @@ final class Hotkeys {
     func completed() { _ = handle(.completed) }
     private func handle(_ event: HotkeyMachine.Event) -> Bool {
         lock.lock()
-        let result = machine.handle(event, now: ProcessInfo.processInfo.systemUptime, frontmostBundleID: frontmost, hasLastText: lastExists, excludedApps: excludedApps)
+        let now = ProcessInfo.processInfo.systemUptime
+        let result = machine.handle(event, now: now, frontmostBundleID: frontmost, hasLastText: lastExists, excludedApps: excludedApps)
+        let due = machine.state == .pending ? machine.holdDue : nil
+        let holding = machine.state == .holding
         lock.unlock()
-        if result.actions.contains(.prepare) {
-            // Only a pending hold needs a timer; idle costs no polling wakeups.
-            let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + HotkeyMachine.holdThreshold, 0, 0, 0) { _ in _ = self.handle(.tick) }
+        var ticked = false
+        if case .tick = event { ticked = true }
+        // Only a pending hold needs a timer; idle costs no polling wakeups. A tick that arrives a hair early (or a
+        // stale one from an earlier press) re-arms, so a hold can never be left waiting for a tick that won't come.
+        if let due, ticked || result.actions.contains(.prepare) {
+            let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + max(0.002, due - now), 0, 0, 0) { _ in _ = self.handle(.tick) }
             CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
         }
+        if holding, result.actions.contains(.start) { watchRelease() }
         for action in result.actions { DispatchQueue.main.async { self.onAction(action) } }
         return result.swallow
+    }
+    private func fnPhysicallyDown() -> Bool { CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn) }
+    /// A hold normally ends with Fn's release event. If that event is lost (secure keyboard entry switched on
+    /// mid-hold, the tap disabled), the microphone would stay open until the next Fn press. So while a hold runs,
+    /// look at the real keyboard twice a second, and only if the keyboard was seen reporting Fn down to begin with:
+    /// a keyboard that never reports it must not end holds early.
+    private func watchRelease() {
+        guard fnPhysicallyDown() else { return }
+        var misses = 0
+        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 0.5, 0.5, 0, 0) { timer in
+            self.lock.lock(); let holding = self.machine.state == .holding; self.lock.unlock()
+            guard holding else { CFRunLoopTimerInvalidate(timer); return }
+            misses = self.fnPhysicallyDown() ? 0 : misses + 1
+            guard misses >= 2 else { return }
+            CFRunLoopTimerInvalidate(timer)
+            Log.event("Fn release was missed; finishing")
+            _ = self.handle(.fn(down: false))
+        }
+        lock.lock(); let previous = releaseWatch; releaseWatch = timer; lock.unlock()
+        if let previous { CFRunLoopTimerInvalidate(previous) }
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
+    }
+    /// Called by the app every couple of seconds.
+    func checkHealth() {
+        lock.lock(); let port = tap; lock.unlock()
+        guard let port else { return }
+        if !AXIsProcessTrusted() {
+            // An active tap left behind after Accessibility is taken away can stall the keyboard for every app.
+            Log.event("Accessibility switched off; event tap removed")
+            stop(); _ = handle(.reset(fnDown: false)); onAction(.cancel)
+        } else if !CGEvent.tapIsEnabled(tap: port) {
+            // The disabled notice normally arrives in the callback; this catches one that never did.
+            _ = handle(.reset(fnDown: fnPhysicallyDown())); onAction(.cancel)
+            CGEvent.tapEnable(tap: port, enable: true)
+            Log.event("event tap found disabled; re-enabled")
+        }
     }
     @discardableResult func start() -> Bool {
         lock.lock()
@@ -50,7 +94,7 @@ final class Hotkeys {
         lock.lock(); starting = true; generation += 1; let gen = generation; lock.unlock()
         Thread.detachNewThread { [self] in
             // An active tap must have its own run loop; UI or speech work cannot stall key delivery.
-            let mask = [CGEventType.keyDown, .keyUp, .flagsChanged, .otherMouseDown, .otherMouseUp].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+            let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
             let callback: CGEventTapCallBack = { _, type, event, context in
                 guard let context else { return Unmanaged.passUnretained(event) }
                 let owner = Unmanaged<Hotkeys>.fromOpaque(context).takeUnretainedValue()

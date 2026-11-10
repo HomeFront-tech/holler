@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = hotkeys.start()
         retry = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            _ = self.hotkeys.start(); self.updatePermissionStatus()
+            self.hotkeys.checkHealth(); _ = self.hotkeys.start(); self.updatePermissionStatus()
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
     }

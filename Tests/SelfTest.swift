@@ -31,6 +31,36 @@ func runSelfTests() -> Int32 {
     check("reset forgets swallowed keys", !m.handle(.keyUp(code: 49), now: 5.1).swallow)
     check("Fn works right after reset", m.handle(.fn(down: true), now: 6).actions == [.prepare])
 
+    // Back-to-back dictations: Fn pressed again while the last one is still being typed in.
+    func finishing() -> M {
+        var m = M(); _ = m.handle(.fn(down: true), now: 0); _ = m.handle(.tick, now: 0.3); _ = m.handle(.fn(down: false), now: 1)
+        return m
+    }
+    m = finishing()
+    d = m.handle(.fn(down: true), now: 1.05)
+    check("Fn during finishing is held back, not dropped", d.actions.isEmpty && m.state == .finishing)
+    d = m.handle(.completed, now: 1.4)
+    check("queued hold starts as soon as the last dictation lands", d.actions == [.prepare, .start] && m.state == .holding)
+    check("queued hold finishes normally", m.handle(.fn(down: false), now: 3).actions == [.finish])
+    m = finishing(); _ = m.handle(.fn(down: true), now: 1.05)
+    d = m.handle(.completed, now: 1.1)
+    check("queued press under the threshold waits out the rest", d.actions == [.prepare] && m.state == .pending)
+    check("queued press keeps its original clock", m.handle(.tick, now: 1.29).actions.isEmpty && m.handle(.tick, now: 1.3).actions == [.start])
+    m = finishing(); _ = m.handle(.fn(down: true), now: 1.05); _ = m.handle(.fn(down: false), now: 1.1)
+    check("queued tap released before landing starts nothing", m.handle(.completed, now: 1.4).actions.isEmpty && m.state == .idle)
+    m = finishing(); _ = m.handle(.fn(down: true), now: 1.05)
+    d = m.handle(down(123), now: 1.1)
+    check("Fn+arrow during finishing passes and unqueues", !d.swallow && d.actions.isEmpty)
+    check("Fn+arrow during finishing starts nothing", m.handle(.completed, now: 1.6).actions.isEmpty && m.state == .idle)
+    m = M(); _ = m.handle(.fn(down: true), now: 0); _ = m.handle(down(49), now: 0.1); _ = m.handle(.keyUp(code: 49), now: 0.15)
+    _ = m.handle(.fn(down: false), now: 0.2); _ = m.handle(.fn(down: true), now: 2)
+    check("the Fn press that ends hands-free is not queued", m.handle(.completed, now: 2.5).actions.isEmpty && m.state == .idle)
+    m = finishing(); _ = m.handle(.fn(down: true), now: 1.05); _ = m.handle(.reset(fnDown: true), now: 1.2)
+    check("reset forgets a queued press", m.handle(.completed, now: 1.6).actions.isEmpty)
+    m = finishing(); _ = m.handle(.fn(down: true), now: 1.05); _ = m.handle(.completed, now: 1.4)
+    _ = m.handle(.fn(down: false), now: 2); _ = m.handle(.completed, now: 2.2)
+    check("queue does not repeat", m.state == .idle && m.handle(.completed, now: 2.3).actions.isEmpty)
+
     m = M(); _ = m.handle(.fn(down: true), now: 1)
     d = m.handle(.fn(down: false), now: 1.1)
     check("quick Fn tap aborts", d.actions == [.abort] && !d.swallow && m.state == .idle)
