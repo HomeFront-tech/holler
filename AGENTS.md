@@ -2,7 +2,7 @@
 reviewed: 2026-11-10
 
 - `Sources/`: the app (Swift, AppKit). Pure decision logic (`HotkeyMachine`, `Transcript`, `Spacing`, `MediaPlan`,
-  `UpdatePlan`) has no AppKit dependency and is covered by `Tests/SelfTest.swift` (`Holler --selftest`), which also
+  `UpdatePlan`, `LivePlan`) has no AppKit dependency and is covered by `Tests/SelfTest.swift` (`Holler --selftest`), which also
   covers the overlay layout (`GhostLayout` in `Ghost.swift`) and the helper-tool runner (`runTool` in `Media.swift`).
 - Tests: `tools/test.sh` is the safe suite (self-tests, speech through `--transcribe`, off-screen overlay pictures
   from `Tests/GhostPictures.swift`, browser harness self-check); run it before every commit. Live suites that take

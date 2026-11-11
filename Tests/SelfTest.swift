@@ -143,6 +143,30 @@ func runSelfTests() -> Int32 {
     t.receive(" \n", isFinal: false)
     check("empty volatile adds no trailing space", t.text == "Testing Holler at the garden today.")
 
+    // Apple's punctuated pieces, exactly as they arrived for a sentence spoken with pauses.
+    check("closing mark from the next piece attaches without a space", Transcript.join(["It works better", ". I will keep talking"]) == "It works better. I will keep talking")
+    check("a piece that is only a mark attaches", Transcript.join(["keep talking", ".", "and that is better"]) == "keep talking. And that is better")
+    check("the same mark offered twice is kept once", Transcript.join(["a little better", ".", ". You know"]) == "a little better. You know")
+    check("competing marks keep the first", Transcript.join(["rapid", ".", ", you know"]) == "rapid. You know")
+    check("a comma piece does not capitalise", Transcript.join(["first", ", then second"]) == "first, then second")
+    check("no mark is invented at the start", Transcript.join([". Hello"]) == "Hello" && Transcript.join(["", " ", "."]) == "")
+    check("pieces without marks still join with one space", Transcript.join(["testing holler", " in the garden "]) == "testing holler in the garden")
+    t = Transcript(); t.receive("It seems to be working", isFinal: true); t.receive(". I am just", isFinal: false)
+    check("live text is joined the same way", t.text == "It seems to be working. I am just")
+    check("capital already there is left alone", Transcript.join(["Done.", "Next one"]) == "Done. Next one")
+
+    // Typing as you talk.
+    check("more words are simply added", LivePlan.edit(from: "hello", to: "hello there") == LivePlan(delete: 0, insert: " there"))
+    check("a changed ending is retyped from the change", LivePlan.edit(from: "the lettuce need", to: "the lettuce needs water") == LivePlan(delete: 0, insert: "s water")
+        && LivePlan.edit(from: "more water after that", to: "more water. After that") == LivePlan(delete: 11, insert: ". After that"))
+    check("nothing to do when nothing changed", LivePlan.edit(from: "same", to: "same") == LivePlan(delete: 0, insert: ""))
+    check("cancel deletes everything typed", LivePlan.edit(from: " hi 🙂", to: "") == LivePlan(delete: 5, insert: ""))
+    check("an emoji counts as one backspace", LivePlan.edit(from: "ok 🙂 then", to: "ok 🙂 now") == LivePlan(delete: 4, insert: "now"))
+    check("keystroke chunks stay small and lose nothing", LivePlan.chunks(String(repeating: "word ", count: 20)).allSatisfy { $0.utf16.count <= 16 }
+        && LivePlan.chunks(String(repeating: "word ", count: 20)).joined() == String(repeating: "word ", count: 20))
+    check("an emoji is never split across keystrokes", LivePlan.chunks(String(repeating: "🙂", count: 20)).allSatisfy { $0.utf16.count % 2 == 0 })
+    check("empty text needs no keystrokes", LivePlan.chunks("").isEmpty)
+
     check("spacing at start", Spacing.prefix(value: "abc", caretUTF16: 0) == "")
     check("spacing after space", Spacing.prefix(value: "abc ", caretUTF16: 4) == "")
     check("spacing after newline", Spacing.prefix(value: "abc\n", caretUTF16: 4) == "")

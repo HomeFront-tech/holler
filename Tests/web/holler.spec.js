@@ -3,6 +3,7 @@
 //   npm run live        Holler must be running. Takes over the keyboard, clipboard and front window for about a
 //                       minute: opens a browser window, presses Fn by software (build/fn-press) and feeds Holler a
 //                       spoken test file instead of the microphone (the testAudioFile hook).
+//   HOLLER_LIVE=1 npm run live   the same, with "Type into the box as I talk" switched on for the run.
 //   npm run selfcheck   No Holler, no window: the same page and checks with the text typed by Playwright itself,
 //                       to prove the harness works. Safe to run any time.
 const { test, expect, chromium } = require('@playwright/test');
@@ -12,6 +13,8 @@ const os = require('os');
 const path = require('path');
 
 const SIMULATE = process.env.HOLLER_SIMULATE === '1';
+const LIVE = process.env.HOLLER_LIVE === '1'; // type-as-you-talk instead of paste-at-the-end
+let liveBefore = null;
 const REPO = path.resolve(__dirname, '../..');
 const FN = path.join(REPO, 'build/fn-press');
 const DOMAIN = 'com.github.homefront-tech.holler';
@@ -23,7 +26,19 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'holler-web-'));
 let clipboardBefore = '';
 
 const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', ...opts });
-const fn = (...args) => sh(FN, args);
+const APP = () => chromium.executablePath().replace(/\.app\/.*$/, '.app');
+const frontApp = () => sh('/bin/sh', ['-c', 'lsappinfo info -only name "$(lsappinfo front)"']);
+// Holler types into whatever is in front. If that isn't the test browser (someone clicked another window), a
+// software Fn press would put the test sentence into their work, so refuse to press it.
+function fn(...args) {
+  const name = path.basename(APP(), '.app');
+  for (let attempt = 0; attempt < 3 && !frontApp().includes(name); attempt++) {
+    spawnSync('open', ['-a', APP()]);
+    spawnSync('sleep', ['0.7']);
+  }
+  if (!frontApp().includes(name)) throw new Error(`The test browser is not in front (${frontApp().trim()}); not pressing Fn`);
+  return sh(FN, args);
+}
 const ONLY = /^testing holler in the garden\.?\n?$/i; // nothing before it, nothing stray after it
 const count = (text) => (text.match(new RegExp(HEARD.source, 'gi')) || []).length;
 const keysSeen = (page) => page.evaluate(() => window.keys);
@@ -32,16 +47,21 @@ test.beforeAll(() => {
   if (SIMULATE) return;
   if (spawnSync('pgrep', ['-x', 'Holler']).status !== 0) throw new Error('Holler is not running');
   if (!fs.existsSync(FN)) sh('swiftc', ['-O', path.join(REPO, 'tools/fn-press.swift'), '-o', FN]);
-  if (!/can post events/.test(fn('check'))) throw new Error('This terminal needs Accessibility permission to press Fn');
+  if (!/can post events/.test(sh(FN, ['check']))) throw new Error('This terminal needs Accessibility permission to press Fn');
   const speech = path.join(work, 'speech.aiff');
   sh('say', ['-o', speech, SAID]);
   clipboardBefore = sh('pbpaste', []);
   sh('defaults', ['write', DOMAIN, 'testAudioFile', speech]);
+  const was = spawnSync('defaults', ['read', DOMAIN, 'liveTyping'], { encoding: 'utf8' });
+  liveBefore = was.status === 0 ? was.stdout.trim() === '1' : null;
+  sh('defaults', ['write', DOMAIN, 'liveTyping', '-bool', LIVE ? 'true' : 'false']);
 });
 
 test.afterAll(() => {
   if (!SIMULATE) {
     spawnSync('defaults', ['delete', DOMAIN, 'testAudioFile']);
+    if (liveBefore === null) spawnSync('defaults', ['delete', DOMAIN, 'liveTyping']);
+    else spawnSync('defaults', ['write', DOMAIN, 'liveTyping', '-bool', liveBefore ? 'true' : 'false']);
     spawnSync('pbcopy', [], { input: clipboardBefore });
   }
   fs.rmSync(work, { recursive: true, force: true });
@@ -51,8 +71,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto(PAGE);
   if (SIMULATE) return;
   // Holler types into the frontmost app, so the test browser has to be it.
-  const app = chromium.executablePath().replace(/\.app\/.*$/, '.app');
-  spawnSync('open', ['-a', app]);
+  spawnSync('open', ['-a', APP()]);
   await page.bringToFront();
   await page.waitForTimeout(600);
 });
@@ -153,5 +172,6 @@ test('Cmd+Ctrl+V types the last dictation again in another box', async ({ page }
   fn('seq', 'pastelast');
   await expect.poll(() => other.inputValue(), { timeout: 6_000 }).toMatch(HEARD);
   // The page does see the two Cmd+V presses Holler makes to paste; a third V would be yours leaking through.
-  expect((await keysSeen(page)).filter((k) => k === 'v').length, 'your own V is swallowed').toBe(2);
+  // (Typed live, the first dictation needs no paste, so there is only the one.)
+  expect((await keysSeen(page)).filter((k) => k === 'v').length, 'your own V is swallowed').toBe(LIVE ? 1 : 2);
 });

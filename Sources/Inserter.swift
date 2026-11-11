@@ -29,7 +29,9 @@ final class Inserter {
     }
     private func waitForRelease(_ text: String, target: CaretTarget, deadline: Date, gen: Int) {
         guard generation == gen else { return }
-        let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]
+        // Not Fn: the Cmd+V Holler presses carries its own flags, and Fn is often down again already (hands-free
+        // ends on an Fn press; a quick next dictation starts with one). Waiting on it made those pastes fail.
+        let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
         if !CGEventSource.flagsState(.hidSystemState).intersection(modifiers).isEmpty {
             if Date() >= deadline { complete(false); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) { self.waitForRelease(text, target: target, deadline: deadline, gen: gen) }

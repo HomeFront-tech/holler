@@ -15,6 +15,7 @@ final class Hotkeys {
     private var observer: NSObjectProtocol?
     private var generation = 0
     private var releaseWatch: CFRunLoopTimer?
+    private var typing = false
     init() {
         refreshFrontmost()
         observer = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
@@ -27,6 +28,9 @@ final class Hotkeys {
         let excluded = Set(UserDefaults.standard.stringArray(forKey: "fnExcludedApps") ?? [])
         lock.lock(); frontmost = bundle; excludedApps = excluded; lock.unlock()
     }
+    /// While Holler types into the box itself, its own keystrokes (posted with no modifiers) overwrite what the
+    /// system reports as held, so the lost-release check below would see "Fn up" and end the hold. It stands down.
+    func setTyping(_ value: Bool) { lock.lock(); typing = value; lock.unlock() }
     func setLastExists(_ value: Bool) { lock.lock(); lastExists = value; lock.unlock() }
     func completed() { _ = handle(.completed) }
     private func handle(_ event: HotkeyMachine.Event) -> Bool {
@@ -59,9 +63,9 @@ final class Hotkeys {
         guard fnPhysicallyDown() else { return }
         var misses = 0
         let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 0.5, 0.5, 0, 0) { timer in
-            self.lock.lock(); let holding = self.machine.state == .holding; self.lock.unlock()
+            self.lock.lock(); let holding = self.machine.state == .holding, typing = self.typing; self.lock.unlock()
             guard holding else { CFRunLoopTimerInvalidate(timer); return }
-            misses = self.fnPhysicallyDown() ? 0 : misses + 1
+            misses = typing || self.fnPhysicallyDown() ? 0 : misses + 1
             guard misses >= 2 else { return }
             CFRunLoopTimerInvalidate(timer)
             Log.event("Fn release was missed; finishing")

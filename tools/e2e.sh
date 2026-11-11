@@ -5,8 +5,17 @@
 set -u
 cd "${0:A:h}/.."
 OUT=$PWD/build/e2e; rm -rf $OUT; mkdir -p $OUT
-FN=$PWD/build/fn-press
-swiftc -O tools/fn-press.swift -o $FN 2>/dev/null || { echo "FAIL build fn-press"; exit 1; }
+PRESS=$PWD/build/fn-press
+swiftc -O tools/fn-press.swift -o $PRESS 2>/dev/null || { echo "FAIL build fn-press"; exit 1; }
+# Holler types into whatever is in front. If that isn't TextEdit (someone clicked another window), a software Fn
+# press would put the test sentence into their work, so stop instead.
+FN() {
+  if [[ "$(lsappinfo info -only name "$(lsappinfo front)")" != *TextEdit* ]]; then
+    osascript -e 'tell application "TextEdit" to activate' >/dev/null; sleep 0.8
+    [[ "$(lsappinfo info -only name "$(lsappinfo front)")" == *TextEdit* ]] || { print "STOPPED: TextEdit is not in front; not pressing Fn"; exit 1 }
+  fi
+  $PRESS "$@"
+}
 pgrep -x Holler >/dev/null || { echo "FAIL Holler is not running"; exit 1; }
 pass=0; fail=0
 # `((n++))` reports failure when n was 0, which would set off the `|| bad` after the very first pass.
@@ -28,7 +37,7 @@ printf 'CLIP-SENTINEL' | pbcopy
 
 # 1. Hold Fn 2.5 s -> the sentence lands in TextEdit; clipboard comes back.
 m=$(logmark)
-$FN hold 2.5 &
+FN hold 2.5 &
 sleep 1.4; screencapture -x $OUT/1-ghost-while-holding.png
 wait; sleep 3
 d=$(doc); print -r -- "$d" > $OUT/1-doc.txt
@@ -37,20 +46,20 @@ d=$(doc); print -r -- "$d" > $OUT/1-doc.txt
 newlog $m > $OUT/1-log.txt
 
 # 2. Quick Fn tap -> nothing typed.
-before=$(doc); $FN tap; sleep 2
+before=$(doc); FN tap; sleep 2
 [[ "$(doc)" == "$before" ]] && ok "quick Fn tap types nothing" || bad "quick tap changed the doc"
 
 # 3. Hold, then Esc -> cancelled, nothing typed, no stray Esc effect.
 before=$(doc); m=$(logmark)
-$FN seq fn+ sleep:1.0 esc sleep:0.3 fn-; sleep 3
+FN seq fn+ sleep:1.0 esc sleep:0.3 fn-; sleep 3
 [[ "$(doc)" == "$before" ]] && ok "Esc cancels (nothing typed)" || bad "Esc cancel typed something"
 newlog $m | grep -q "recording cancelled" && ok "log shows cancel" || bad "no cancel in log"
 
 # 4. Fn+Space hands-free: keeps recording after Fn is released, next Fn press finishes; Space not typed.
 m=$(logmark)
-$FN seq fn+ sleep:0.1 space sleep:0.1 fn- sleep:2.0
+FN seq fn+ sleep:0.1 space sleep:0.1 fn- sleep:2.0
 screencapture -x $OUT/4-ghost-handsfree.png
-$FN seq fn+ sleep:0.05 fn-; sleep 3.5
+FN seq fn+ sleep:0.05 fn-; sleep 3.5
 d=$(doc); print -r -- "$d" > $OUT/4-doc.txt
 [[ $(count "$d") == 2 ]] && ok "hands-free typed the sentence" || bad "hands-free: doc=[$d]"
 [[ "$d" != *"  "* ]] && ok "no stray space from Fn+Space" || bad "double space found"
@@ -58,7 +67,7 @@ d=$(doc); print -r -- "$d" > $OUT/4-doc.txt
 newlog $m > $OUT/4-log.txt
 
 # 5. Cmd+Ctrl+V pastes the last dictation again.
-$FN seq pastelast; sleep 2
+FN seq pastelast; sleep 2
 [[ $(count "$(doc)") == 3 ]] && ok "Cmd+Ctrl+V pasted last text" || bad "paste-last: doc=[$(doc)]"
 [[ "$(pbpaste)" == CLIP-SENTINEL ]] && ok "clipboard restored after paste-last" || bad "clipboard not restored after paste-last"
 
@@ -71,7 +80,7 @@ sleep 1.5
 media-control get --no-artwork --allow-missing-title > $OUT/6-before.json
 if grep -q '"playing":true' $OUT/6-before.json; then
   osascript -e 'tell application "TextEdit" to activate' >/dev/null; sleep 1
-  $FN hold 3 &
+  FN hold 3 &
   sleep 1.8; media-control get --no-artwork --allow-missing-title > $OUT/6-during.json
   wait; sleep 3; media-control get --no-artwork --allow-missing-title > $OUT/6-after.json
   grep -q '"playing":false' $OUT/6-during.json && ok "media paused while talking" || bad "media not paused: $(cat $OUT/6-during.json)"

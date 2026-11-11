@@ -6,7 +6,8 @@ import ApplicationServices
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let hotkeys = Hotkeys(), dictation = Dictation(), ghost = Ghost(), inserter = Inserter(), media = Media()
-    private let updater = Updater()
+    private let updater = Updater(), live = LiveTyper()
+    private var typingLive = false
     private var status: NSStatusItem!
     private var permissionWindow: NSWindow?
     private var permissionLabel: NSTextField?
@@ -38,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Ask from a run-loop block, not from inside this main-queue handler (see Media.finish(viaRunLoop:)).
         termSource?.setEventHandler { RunLoop.main.perform { NSApp.terminate(nil) } }
         termSource?.resume()
-        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "punctuation": true, "fnExcludedApps": [String](), "micListeners": [String]()])
+        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "punctuation": true, "liveTyping": false, "fnExcludedApps": [String](), "micListeners": [String]()])
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updater.isIdle = { [weak self] in
             guard let self else { return false }
@@ -48,7 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         icon("mic"); menu()
         updater.start()
         dictation.words = { [weak self] in self?.words() ?? [] }
-        dictation.onText = { [weak self] in self?.ghost.update($0) }
+        dictation.onText = { [weak self] text in
+            guard let self else { return }
+            if self.typingLive { self.live.update(text) } else { self.ghost.update(text) }
+        }
         dictation.punctuation = { UserDefaults.standard.bool(forKey: "punctuation") }
         dictation.onError = { [weak self] in self?.failedSession($0) }
         hotkeys.onAction = { [weak self] in self?.act($0) }
@@ -93,7 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return
             }
             phase = .recording
-            recording = true; target = Caret.capture(); ghost.show(at: target); icon("mic.fill")
+            recording = true; target = Caret.capture(); icon("mic.fill")
+            typingLive = defaults.bool(forKey: "liveTyping")
+            hotkeys.setTyping(typingLive)
+            if typingLive { live.begin(at: target) } else { ghost.show(at: target) }
             sound("Tink"); media.start(pause: defaults.bool(forKey: "pauseAudio"), mute: defaults.bool(forKey: "muteAudio"))
             dictation.start(); Log.event("recording started")
         case .abort: phase = .idle; earlyFailure = nil; dictation.cancel()
@@ -103,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             phase = .idle
             generation += 1; let gen = generation
             dictation.cancel(); inserter.cancel(); ghost.hide(fade: true); recording = false; icon("mic")
+            if typingLive { live.cancel(); typingLive = false }
             media.finish { if self.generation == gen { self.sound("Pop") } }
             Log.event("recording cancelled")
         case .finish:
@@ -113,6 +121,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             dictation.finish { [weak self] outcome in
                 guard let self, self.generation == gen else { return }
                 let text = outcome.text
+                if self.typingLive {
+                    // The words are already in the box; bring them in line with the final text.
+                    self.typingLive = false
+                    let landed = self.live.update(text)
+                    if !text.isEmpty { self.inserter.remember(text); self.hotkeys.setLastExists(true) }
+                    if !landed { self.ghost.notice(Self.pasteFailed, at: self.target) }
+                    else if text.isEmpty, outcome.seconds >= 1.5 {
+                        self.ghost.notice(outcome.silent ? "No sound is coming from the microphone." : "Didn't catch that.", at: self.target)
+                    }
+                    Log.event(landed ? "typed live" : "live typing did not finish")
+                    self.finishUI(gen); return
+                }
                 if text.isEmpty {
                     // A long hold that produced nothing deserves a word; a short one was probably a slip.
                     if outcome.seconds >= 1.5 {
@@ -151,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         phase = .idle
         generation += 1
         recording = false; icon("mic")
+        if typingLive { live.stop(); typingLive = false }
         if early { earlyFailure = failure; return } // Fn is still deciding between a tap and a hold
         hotkeys.completed(); explain(failure, at: target)
         media.finish()
@@ -158,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func sleeping() {
         phase = .idle
         generation += 1; dictation.cancel(); inserter.cancel(); ghost.hide(); hotkeys.completed(); recording = false; icon("mic"); media.finish()
+        if typingLive { live.stop(); typingLive = false }
     }
     private func menu() {
         let menu = NSMenu()
@@ -167,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let info = NSMenuItem(title: "Hold Fn to talk. Fn+Space hands-free. Esc cancels.", action: nil, keyEquivalent: "")
         info.isEnabled = false; menu.addItem(info); menu.addItem(.separator())
-        for (title, key) in [("Punctuation and capitals", "punctuation"), ("Pause audio while I talk", "pauseAudio"), ("Mute anything else that's playing", "muteAudio"), ("Sounds", "sounds"), ("Install updates automatically", "autoUpdate")] {
+        for (title, key) in [("Type into the box as I talk (beta)", "liveTyping"), ("Punctuation and capitals", "punctuation"), ("Pause audio while I talk", "pauseAudio"), ("Mute anything else that's playing", "muteAudio"), ("Sounds", "sounds"), ("Install updates automatically", "autoUpdate")] {
             let item = NSMenuItem(title: title, action: #selector(toggle(_:)), keyEquivalent: "")
             item.target = self; item.representedObject = key; item.state = defaults.bool(forKey: key) ? .on : .off; menu.addItem(item)
         }

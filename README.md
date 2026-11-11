@@ -54,6 +54,13 @@ bubble under the text box instead. A long dictation shows its newest few lines. 
 bubble says why ("Didn't catch that", "No sound is coming from the microphone"). The menu's **Copy last dictation**
 puts your last dictation on the clipboard.
 
+**Type into the box as you talk (beta).** Switch this on in the menu and Holler types the words into the text box
+itself while you speak, instead of drawing grey words over it. The app then wraps the text and grows the box the way
+it does when you type, which matters in terminals and chat boxes that an overlay can only paint over. The words are
+ordinary text, not grey (macOS gives no way to colour text inside another app), and now and then a stretch is
+deleted and retyped as Apple settles on the punctuation. Esc takes it all back. The clipboard is never touched.
+Don't click into another box mid-sentence, and leave it off in apps that autocorrect what is typed.
+
 **How the text gets in.** Holler briefly puts the text on the clipboard, presses Cmd+V for you, then puts back
 whatever you had copied before. It marks that moment as private so clipboard managers skip it.
 
