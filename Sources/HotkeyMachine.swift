@@ -6,6 +6,8 @@ struct HotkeyMachine {
     enum Action: Equatable { case prepare, start, abort, finish, cancel, pasteLast }
     enum Event {
         case fn(down: Bool)
+        /// The mouse button chosen to stand in for Fn (off unless the owner picks one).
+        case mouse(down: Bool)
         case keyDown(code: UInt16, command: Bool, control: Bool)
         case keyUp(code: UInt16)
         case tick
@@ -18,7 +20,12 @@ struct HotkeyMachine {
     }
 
     private(set) var state: State = .idle
+    /// Fn or the talk button is held: either one is "the trigger", and the rest of the machine cannot tell them apart.
     private(set) var fnDown = false
+    private var keyHeld = false
+    private var mouseHeld = false
+    // The talk button went down in an app that keeps Fn for itself: that click, down and up, belongs to the app.
+    private var mousePassing = false
     private var pendingSince: TimeInterval = 0
     private var ignoredFn = false
     private var finishingFnChord = false
@@ -36,8 +43,18 @@ struct HotkeyMachine {
                          excludedApps: Set<String> = []) -> Decision {
         var result = Decision()
         switch event {
-        case .fn(let down):
-            // Only keyCode 63 flagsChanged is translated to this event by the adapter.
+        case .fn(let held), .mouse(let held):
+            // Only keyCode 63 flagsChanged and the chosen mouse button are translated to these events by the adapter.
+            if case .mouse = event {
+                if held {
+                    mousePassing = frontmostBundleID.map { excludedApps.contains($0) } ?? false
+                    if !mousePassing { mouseHeld = true }
+                } else if !mousePassing { mouseHeld = false }
+                if mousePassing { if !held { mousePassing = false }; return result }
+                // Unlike Fn, the button's own clicks are kept from the app in front (no Back in a browser).
+                result.swallow = true
+            } else { keyHeld = held }
+            let down = keyHeld || mouseHeld
             // Repeated modifier notifications must not restart pending or finish twice.
             guard down != fnDown else { return result }
             fnDown = down
@@ -63,7 +80,7 @@ struct HotkeyMachine {
                 default: break
                 }
             }
-            // flagsChanged always passes, including Fn releases after a swallowed chord.
+            // flagsChanged always passes (the adapter never swallows it), including Fn releases after a swallowed chord.
         case .keyDown(let code, let command, let control):
             if swallowed.contains(code) { result.swallow = true; return result }
             queuedSince = nil // Fn+key, not a hold
@@ -103,7 +120,8 @@ struct HotkeyMachine {
             }
             queuedSince = nil
         case .reset(let down):
-            state = .idle; fnDown = down; ignoredFn = false; finishingFnChord = false; swallowed.removeAll()
+            state = .idle; fnDown = down; keyHeld = down; mouseHeld = false; mousePassing = false
+            ignoredFn = false; finishingFnChord = false; swallowed.removeAll()
             queuedSince = nil
         }
         return result

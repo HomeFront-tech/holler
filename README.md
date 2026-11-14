@@ -81,6 +81,19 @@ defaults write com.github.homefront-tech.holler fnExcludedApps -array com.exampl
 
 (Find an app's id with `osascript -e 'id of app "App Name"'`.)
 
+**Talk with a mouse button.** A spare mouse button can do what Fn does: hold it to talk, let go to type, hold it
+and tap Space for hands-free. Fn keeps working. Buttons are counted from 1 (3 is the wheel click, 4 and 5 are the
+usual thumb buttons; left and right click can't be used):
+
+```sh
+defaults write com.github.homefront-tech.holler talkMouseButton -int 4
+```
+
+It takes effect the next time you switch apps (`-int 0` turns it off). The button then belongs to Holler: its
+clicks no longer reach the app in front, so a thumb button stops going Back in a browser. Apps listed in
+`fnExcludedApps` keep the button as well as Fn. If the mouse maker's own software has given the button another job,
+set it back to a plain button there first.
+
 **Always-on listeners.** Holler never mutes while another app is using the microphone, because that is usually a
 call. A wake-word helper or another assistant that listens all day looks the same, so with one running Holler would
 never mute anything. Name it (bundle id, or the program's file name) and Holler stops counting it:

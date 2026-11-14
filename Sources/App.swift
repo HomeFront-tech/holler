@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Ask from a run-loop block, not from inside this main-queue handler (see Media.finish(viaRunLoop:)).
         termSource?.setEventHandler { RunLoop.main.perform { NSApp.terminate(nil) } }
         termSource?.resume()
-        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "punctuation": true, "liveTyping": false, "fnExcludedApps": [String](), "micListeners": [String]()])
+        defaults.register(defaults: ["pauseAudio": true, "muteAudio": true, "sounds": true, "autoUpdate": true, "punctuation": true, "liveTyping": false, "fnExcludedApps": [String](), "micListeners": [String](), "talkMouseButton": 0])
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updater.isIdle = { [weak self] in
             guard let self else { return false }
@@ -187,7 +187,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let update = NSMenuItem(title: title, action: #selector(installUpdate), keyEquivalent: "")
             update.target = self; menu.addItem(update); menu.addItem(.separator())
         }
-        let info = NSMenuItem(title: "Hold Fn to talk. Fn+Space hands-free. Esc cancels.", action: nil, keyEquivalent: "")
+        let button = Hotkeys.talkButtonSetting()
+        let hold = button > 0 ? "Hold Fn or mouse button \(button) to talk." : "Hold Fn to talk."
+        let info = NSMenuItem(title: "\(hold) Fn+Space hands-free. Esc cancels.", action: nil, keyEquivalent: "")
         info.isEnabled = false; menu.addItem(info); menu.addItem(.separator())
         for (title, key) in [("Type into the box as I talk (beta)", "liveTyping"), ("Punctuation and capitals", "punctuation"), ("Pause audio while I talk", "pauseAudio"), ("Mute anything else that's playing", "muteAudio"), ("Sounds", "sounds"), ("Install updates automatically", "autoUpdate")] {
             let item = NSMenuItem(title: title, action: #selector(toggle(_:)), keyEquivalent: "")
